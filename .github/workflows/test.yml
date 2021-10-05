@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        py_version: [2.7, 3.5, 3.6, 3.7]
+        py_version: [2.7, 3.6, 3.7]
 
     steps:
     - uses: actions/checkout@v1
