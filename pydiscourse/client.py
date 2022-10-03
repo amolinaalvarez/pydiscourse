@@ -3,15 +3,22 @@ Core API client module
 """
 
 import logging
+import time
 
 import requests
 
+from datetime import timedelta, datetime
+
 from pydiscourse.exceptions import (
-    DiscourseError, DiscourseServerError, DiscourseClientError)
+    DiscourseError,
+    DiscourseServerError,
+    DiscourseClientError,
+    DiscourseRateLimitedError,
+)
 from pydiscourse.sso import sso_payload
 
 
-log = logging.getLogger('pydiscourse.client')
+log = logging.getLogger("pydiscourse.client")
 
 # HTTP verbs to be used as non string literals
 DELETE = "DELETE"
@@ -55,7 +62,16 @@ class DiscourseClient(object):
             dict of user information
 
         """
-        return self._get('/users/{0}.json'.format(username))['user']
+        return self._get("/users/{0}.json".format(username))["user"]
+
+    def approve(self, user_id):
+        return self._get("/admin/users/{0}/approve.json".format(user_id))
+
+    def activate(self, user_id):
+        return self._put("/admin/users/{0}/activate.json".format(user_id))
+
+    def deactivate(self, user_id):
+        return self._put("/admin/users/{0}/deactivate.json".format(user_id))
 
     def user_all(self, user_id):
         """
@@ -66,7 +82,75 @@ class DiscourseClient(object):
         Returns:
             dict of user information
         """
-        return self._get('/admin/users/{0}.json'.format(user_id))
+        return self._get("/admin/users/{0}.json".format(user_id))
+
+    def invite(self, email, group_names, custom_message, **kwargs):
+        """
+        Invite a user by email to join your forum
+
+        Args:
+            email: their email, will be used for activation and summary emails
+            group_names: the group names
+            custom_message: message to include
+            **kwargs: ???? what else can be sent through?
+
+        Returns:
+            API response body (dict)
+
+        """
+        return self._post(
+            "/invites",
+            email=email,
+            group_names=group_names,
+            custom_message=custom_message,
+            **kwargs
+        )
+
+    def invite_link(self, email, group_names, custom_message, **kwargs):
+        """
+        Generate an invite link for a user to join your forum
+
+        Args:
+            email: their email, will be used for activation and summary emails
+            group_names: the group names
+            custom_message: message to include
+            **kwargs: ???? what else can be sent through?
+
+        Returns:
+            Invite link
+
+        """
+        return self._post(
+            "/invites/link",
+            email=email,
+            group_names=group_names,
+            custom_message=custom_message,
+            **kwargs
+        )
+
+    def user_by_id(self, pk):
+        """
+        Get user from ID
+
+        Args:
+            pk: user id
+
+        Returns:
+            user
+        """
+        return self._get('/admin/users/{0}.json'.format(pk))
+
+    def user_by_email(self, email):
+        """
+        Get user from email
+
+        Args:
+            email: user email
+
+        Returns:
+            user
+        """
+        return self._get('/admin/users/list/all.json?email={0}'.format(email))
 
     def create_user(self, name, username, email, password, **kwargs):
         """
@@ -87,12 +171,19 @@ class DiscourseClient(object):
             ????
 
         """
-        r = self._get('/users/hp.json')
-        challenge = r['challenge'][::-1]  # reverse challenge, discourse security check
-        confirmations = r['value']
-        return self._post('/users', name=name, username=username, email=email,
-                          password=password, password_confirmation=confirmations,
-                          challenge=challenge, **kwargs)
+        r = self._get("/session/hp.json")
+        challenge = r["challenge"][::-1]  # reverse challenge, discourse security check
+        confirmations = r["value"]
+        return self._post(
+            "/users",
+            name=name,
+            username=username,
+            email=email,
+            password=password,
+            password_confirmation=confirmations,
+            challenge=challenge,
+            **kwargs
+        )
 
     def user_by_external_id(self, external_id):
         """
@@ -104,7 +195,8 @@ class DiscourseClient(object):
 
         """
         response = self._get("/users/by-external/{0}".format(external_id))
-        return response['user']
+        return response["user"]
+
     by_external_id = user_by_external_id
 
     def log_out(self, userid):
@@ -116,7 +208,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._post('/admin/users/{0}/log_out'.format(userid))
+        return self._post("/admin/users/{0}/log_out".format(userid))
 
     def trust_level(self, userid, level):
         """
@@ -128,28 +220,28 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._put('/admin/users/{0}/trust_level'.format(userid), level=level)
+        return self._put("/admin/users/{0}/trust_level".format(userid), level=level)
 
-    def suspend(self, userid, suspend_until, reason, email_message=''):
+    def suspend(self, userid, duration, reason):
         """
         Suspend a user's account
 
         Args:
             userid: the Discourse user ID
-            reason: the reason for suspending the account. Displayed on user profile page
-            suspend_until: the date and time the user will be able to log in again.
-            email_message: Optional text to include in email notifying user of suspension
+            duration: the length of time in days for which a user's account
+                    should be suspended
+            reason: the reason for suspending the account
 
-        Examples:
-            discourse_client.suspend(42, "3017-10-06 08:00", "Suspending user forever as they have left")
-            discourse_client.suspend(427, "2018-10-06 08:00", "Suspended for spamming", "You have been suspended for spamming. Please improve your behaviour when you are able to rejoin us on 2018-10-06 08:00")
         Returns:
             ????
 
         """
-        return self._put('/admin/users/{0}/suspend'.format(userid),
-                         suspend_until=suspend_until, reason=reason,
-                         message=email_message)
+        suspend_until = (datetime.now() + timedelta(days=duration)).isoformat()
+        return self._put(
+            "/admin/users/{0}/suspend".format(userid),
+            suspend_until=suspend_until,
+            reason=reason,
+        )
 
     def unsuspend(self, userid):
         """
@@ -161,7 +253,7 @@ class DiscourseClient(object):
         Returns:
             None???
         """
-        return self._put('/admin/users/{0}/unsuspend'.format(userid))
+        return self._put("/admin/users/{0}/unsuspend".format(userid))
 
     def list_users(self, type, **kwargs):
         """
@@ -175,7 +267,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/admin/users/list/{0}.json'.format(type), **kwargs)
+        return self._get("/admin/users/list/{0}.json".format(type), **kwargs)
 
     def update_avatar_from_url(self, username, url, **kwargs):
         """
@@ -188,10 +280,14 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._post('/users/{0}/preferences/avatar'.format(username), file=url, **kwargs)
+        return self._post(
+            "/users/{0}/preferences/avatar".format(username), file=url, **kwargs
+        )
 
     def update_avatar_image(self, username, img, **kwargs):
         """
+
+        Specify avatar using a URL
 
         Args:
             username:
@@ -201,8 +297,10 @@ class DiscourseClient(object):
         Returns:
 
         """
-        files = {'file': img}
-        return self._post('/users/{0}/preferences/avatar'.format(username), files=files, **kwargs)
+        files = {"file": img}
+        return self._post(
+            "/users/{0}/preferences/avatar".format(username), files=files, **kwargs
+        )
 
     def toggle_gravatar(self, username, state=True, **kwargs):
         """
@@ -215,11 +313,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        url = '/users/{0}/preferences/avatar/toggle'.format(username)
+        url = "/users/{0}/preferences/avatar/toggle".format(username)
         if bool(state):
-            kwargs['use_uploaded_avatar'] = 'true'
+            kwargs["use_uploaded_avatar"] = "true"
         else:
-            kwargs['use_uploaded_avatar'] = 'false'
+            kwargs["use_uploaded_avatar"] = "false"
         return self._put(url, **kwargs)
 
     def pick_avatar(self, username, gravatar=True, generated=False, **kwargs):
@@ -234,7 +332,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        url = '/users/{0}/preferences/avatar/pick'.format(username)
+        url = "/users/{0}/preferences/avatar/pick".format(username)
         return self._put(url, **kwargs)
 
     def update_avatar(self, username, url, **kwargs):
@@ -248,11 +346,14 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['type'] = 'avatar'
-        kwargs['synchronous'] = 'true'
-        upload_response = self._post('/uploads', url=url, **kwargs)
-        return self._put('/users/{0}/preferences/avatar/pick'.format(username),
-                         upload_id=upload_response['id'], **kwargs)
+        kwargs["type"] = "avatar"
+        kwargs["synchronous"] = "true"
+        upload_response = self._post("/uploads", url=url, **kwargs)
+        return self._put(
+            "/users/{0}/preferences/avatar/pick".format(username),
+            upload_id=upload_response["id"],
+            **kwargs
+        )
 
     def update_email(self, username, email, **kwargs):
         """
@@ -265,7 +366,9 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._put('/users/{0}/preferences/email'.format(username), email=email, **kwargs)
+        return self._put(
+            "/users/{0}/preferences/email".format(username), email=email, **kwargs
+        )
 
     def update_user(self, username, **kwargs):
         """
@@ -277,7 +380,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._put('/users/{0}'.format(username), json=True, **kwargs)
+        return self._put("/users/{0}".format(username), json=True, **kwargs)
 
     def update_username(self, username, new_username, **kwargs):
         """
@@ -290,8 +393,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._put('/users/{0}/preferences/username'.format(username),
-                         username=new_username, **kwargs)
+        return self._put(
+            "/users/{0}/preferences/username".format(username),
+            new_username=new_username,
+            **kwargs
+        )
 
     def set_preference(self, username=None, **kwargs):
         """
@@ -305,7 +411,7 @@ class DiscourseClient(object):
         """
         if username is None:
             username = self.api_username
-        return self._put(u'/users/{0}'.format(username), **kwargs)
+        return self._put(u"/users/{0}".format(username), **kwargs)
 
     def sync_sso(self, **kwargs):
         """
@@ -319,9 +425,9 @@ class DiscourseClient(object):
         Returns:
 
         """
-        sso_secret = kwargs.pop('sso_secret')
+        sso_secret = kwargs.pop("sso_secret")
         payload = sso_payload(sso_secret, **kwargs)
-        return self._post('/admin/users/sync_sso?{0}'.format(payload), **kwargs)
+        return self._post("/admin/users/sync_sso?{0}".format(payload), **kwargs)
 
     def generate_api_key(self, userid, **kwargs):
         """
@@ -333,7 +439,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._post('/admin/users/{0}/generate_api_key'.format(userid), **kwargs)
+        return self._post("/admin/users/{0}/generate_api_key".format(userid), **kwargs)
 
     def delete_user(self, userid, **kwargs):
         """
@@ -349,7 +455,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._delete('/admin/users/{0}.json'.format(userid), **kwargs)
+        return self._delete("/admin/users/{0}.json".format(userid), **kwargs)
 
     def users(self, filter=None, **kwargs):
         """
@@ -362,9 +468,9 @@ class DiscourseClient(object):
 
         """
         if filter is None:
-            filter = 'active'
+            filter = "active"
 
-        return self._get('/admin/users/list/{0}.json'.format(filter), **kwargs)
+        return self._get("/admin/users/list/{0}.json".format(filter), **kwargs)
 
     def private_messages(self, username=None, **kwargs):
         """
@@ -378,7 +484,7 @@ class DiscourseClient(object):
         """
         if username is None:
             username = self.api_username
-        return self._get('/topics/private-messages/{0}.json'.format(username), **kwargs)
+        return self._get("/topics/private-messages/{0}.json".format(username), **kwargs)
 
     def private_messages_unread(self, username=None, **kwargs):
         """
@@ -392,8 +498,29 @@ class DiscourseClient(object):
         """
         if username is None:
             username = self.api_username
-        return self._get('/topics/private-messages-unread/{0}.json'.format(username), **kwargs)
+        return self._get(
+            "/topics/private-messages-unread/{0}.json".format(username), **kwargs
+        )
 
+    def category_topics(self, category_id, **kwargs):
+        """
+        Returns a list of all topics in a category.
+
+        Args:
+            **kwargs:
+
+        Returns:
+            JSON API response
+
+        """
+        return self._get(
+            "/c/{0}.json".format(category_id),
+            override_request_kwargs={"allow_redirects": True},
+            **kwargs
+        )
+
+    # Doesn't work on recent Discourse versions (2014+)
+    # https://github.com/discourse/discourse_api/pull/204
     def hot_topics(self, **kwargs):
         """
 
@@ -403,23 +530,27 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/hot.json', **kwargs)
+        return self._get("/hot.json", **kwargs)
 
-    def latest_topics(self, slug_category=None, **kwargs):
+    def top_topics(self, **kwargs):
+        """
+        Get top topics
+
+        Returns:
+            List of top topics
+        """
+        return self._get('/top.json', **kwargs)
+
+    def latest_topics(self, **kwargs):
         """
 
         Args:
-            slug_category
             **kwargs:
 
         Returns:
 
         """
-        if slug_category:
-            url = '/c/{0}/l/latest.json'.format(slug_category)
-        else:
-            url = '/latest.json'
-        return self._get(url, **kwargs)['topic_list']['topics']
+        return self._get("/latest.json", **kwargs)
 
     def new_topics(self, **kwargs):
         """
@@ -430,19 +561,34 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/new.json', **kwargs)
+        return self._get("/new.json", **kwargs)
 
-    def topic(self, topic_id, **kwargs):
+    def topic(self, slug, topic_id, **kwargs):
         """
 
         Args:
+            slug:
             topic_id:
             **kwargs:
 
         Returns:
 
         """
-        return self._get('/t/{0}.json'.format(topic_id), **kwargs)
+        return self._get("/t/{0}/{1}.json".format(slug, topic_id), **kwargs)
+
+    def delete_topic(self, topic_id, **kwargs):
+        """
+        Remove a topic
+
+        Args:
+            category_id:
+            **kwargs:
+
+        Returns:
+            JSON API response
+
+        """
+        return self._delete(u"/t/{0}".format(topic_id), **kwargs)
 
     def post(self, topic_id, post_id, **kwargs):
         """
@@ -455,7 +601,20 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/t/{0}/{1}.json'.format(topic_id, post_id), **kwargs)
+        return self._get("/t/{0}/{1}.json".format(topic_id, post_id), **kwargs)
+
+
+    def post_by_id(self, post_id, **kwargs):
+        """
+        Get a post from its id
+        Args:
+            post_id: id of the post
+            **kwargs:
+
+        Returns:
+            post
+        """
+        return self._get('/posts/{0}.json'.format(post_id), **kwargs)
 
     def posts(self, topic_id, post_ids=None, **kwargs):
         """
@@ -470,8 +629,8 @@ class DiscourseClient(object):
 
         """
         if post_ids:
-            kwargs['post_ids[]'] = post_ids
-        return self._get('/t/{0}/posts.json'.format(topic_id), **kwargs)
+            kwargs["post_ids[]"] = post_ids
+        return self._get("/t/{0}/posts.json".format(topic_id), **kwargs)
 
     def topic_timings(self, topic_id, time, timings={}, **kwargs):
         """
@@ -488,12 +647,12 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['topic_id'] = topic_id
-        kwargs['topic_time'] = time
+        kwargs["topic_id"] = topic_id
+        kwargs["topic_time"] = time
         for post_num, timing in timings.items():
-            kwargs['timings[{0}]'.format(post_num)] = timing
+            kwargs["timings[{0}]".format(post_num)] = timing
 
-        return self._post('/topics/timings', **kwargs)
+        return self._post("/topics/timings", **kwargs)
 
     def topic_posts(self, topic_id, **kwargs):
         """
@@ -505,10 +664,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/t/{0}/posts.json'.format(topic_id), **kwargs)['post_stream']['posts']
+        return self._get("/t/{0}/posts.json".format(topic_id), **kwargs)
 
     def update_topic(self, topic_url, title, **kwargs):
         """
+        Update a topic
 
         Args:
             topic_url:
@@ -518,11 +678,12 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['title'] = title
-        return self._put('{}'.format(topic_url), **kwargs)
+        kwargs["title"] = title
+        return self._put("{}".format(topic_url), **kwargs)
 
-    def create_post(self, content, category_id=None, topic_id=None,
-                    title=None, tags=[], **kwargs):
+    def create_post(
+        self, content, category_id=None, topic_id=None, title=None, tags=[], **kwargs
+    ):
         """
 
         Args:
@@ -537,12 +698,19 @@ class DiscourseClient(object):
 
         """
         if tags:
-            kwargs['tags[]'] = tags
-        return self._post('/posts', category=category_id, title=title,
-                          raw=content, topic_id=topic_id, **kwargs)
+            kwargs["tags[]"] = tags
+        return self._post(
+            "/posts",
+            category=category_id,
+            title=title,
+            raw=content,
+            topic_id=topic_id,
+            **kwargs
+        )
 
     def update_topic_status(self, topic_id, status, enabled, **kwargs):
         """
+        Open or close a topic
 
         Args:
             topic_id:
@@ -553,14 +721,14 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['status'] = status
+        kwargs["status"] = status
         if bool(enabled):
-            kwargs['enabled'] = 'true'
+            kwargs["enabled"] = "true"
         else:
-            kwargs['enabled'] = 'false'
-        return self._put('/t/{0}/status'.format(topic_id), **kwargs)
+            kwargs["enabled"] = "false"
+        return self._put("/t/{0}/status".format(topic_id), **kwargs)
 
-    def update_post(self, post_id, content, edit_reason='', **kwargs):
+    def update_post(self, post_id, content, edit_reason="", **kwargs):
         """
 
         Args:
@@ -572,20 +740,17 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['post[raw]'] = content
-        kwargs['post[edit_reason]'] = edit_reason
-        return self._put('/posts/{0}'.format(post_id), **kwargs)
+        kwargs["post[raw]"] = content
+        kwargs["post[edit_reason]"] = edit_reason
+        return self._put("/posts/{0}".format(post_id), **kwargs)
 
-    def delete_post(self, post_id):
+    def reset_bump_date(self, topic_id, **kwargs):
         """
+        Reset bump date
 
-        Args:
-            post_id:
-
-        Returns:
-
+        See https://meta.discourse.org/t/what-is-a-bump/105562
         """
-        return self._delete('/posts/{0}'.format(post_id))
+        return self._put('/t/{0}/reset-bump-date'.format(topic_id), **kwargs)
 
     def topics_by(self, username, **kwargs):
         """
@@ -597,8 +762,8 @@ class DiscourseClient(object):
         Returns:
 
         """
-        url = '/topics/created-by/{0}.json'.format(username)
-        return self._get(url, **kwargs)['topic_list']['topics']
+        url = "/topics/created-by/{0}.json".format(username)
+        return self._get(url, **kwargs)["topic_list"]["topics"]
 
     def invite_user_to_topic(self, user_email, topic_id):
         """
@@ -610,11 +775,8 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs = {
-            'email': user_email,
-            'topic_id': topic_id,
-        }
-        return self._post('/t/{0}/invite.json'.format(topic_id), **kwargs)
+        kwargs = {"email": user_email, "topic_id": topic_id}
+        return self._post("/t/{0}/invite.json".format(topic_id), **kwargs)
 
     def search(self, term, **kwargs):
         """
@@ -626,8 +788,8 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['term'] = term
-        return self._get('/search.json', **kwargs)
+        kwargs["term"] = term
+        return self._get("/search.json", **kwargs)
 
     def badges(self, **kwargs):
         """
@@ -638,7 +800,7 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/admin/badges.json', **kwargs)
+        return self._get("/admin/badges.json", **kwargs)
 
     def grant_badge_to(self, username, badge_id, **kwargs):
         """
@@ -651,7 +813,9 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._post('/user_badges', username=username, badge_id=badge_id, **kwargs)
+        return self._post(
+            "/user_badges", username=username, badge_id=badge_id, **kwargs
+        )
 
     def user_badges(self, username, **kwargs):
         """
@@ -662,10 +826,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/user-badges/{}.json'.format(username))
+        return self._get("/user-badges/{}.json".format(username))
 
     def user_emails(self, username, **kwargs):
         """
+        Retrieve list of users email addresses
 
         Args:
             username:
@@ -673,45 +838,48 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/u/{}/emails.json'.format(username))
+        return self._get("/u/{}/emails.json".format(username))
 
-    def create_category(self, name, color, text_color='FFFFFF',
-                        permissions=None, parent=None, **kwargs):
+    def create_category(
+        self, name, color, text_color="FFFFFF", permissions=None, parent=None, **kwargs
+    ):
         """
 
         Args:
             name:
             color:
-            text_color:
+            text_color: hex color without number symbol
             permissions: dict of 'everyone', 'admins', 'moderators', 'staff' with values of ???
-            parent:
+            parent: name of the category
+            parent_category_id:
             **kwargs:
 
         Returns:
 
         """
-        kwargs['name'] = name
-        kwargs['color'] = color
-        kwargs['text_color'] = text_color
+        kwargs["name"] = name
+        kwargs["color"] = color
+        kwargs["text_color"] = text_color
 
-        if permissions is None and 'permissions' not in kwargs:
-            permissions = {'everyone': '1'}
+        if permissions is None and "permissions" not in kwargs:
+            permissions = {"everyone": "1"}
 
         for key, value in permissions.items():
-            kwargs['permissions[{0}]'.format(key)] = value
+            kwargs["permissions[{0}]".format(key)] = value
 
         if parent:
             parent_id = None
             for category in self.categories():
-                if category['name'] == parent:
-                    parent_id = category['id']
+                if category["name"] == parent:
+                    parent_id = category["id"]
                     continue
 
             if not parent_id:
-                raise DiscourseClientError(u'{0} not found'.format(parent))
-            kwargs['parent_category_id'] = parent_id
+                raise DiscourseClientError(u"{0} not found".format(parent))
 
-        return self._post('/categories', **kwargs)
+            kwargs["parent_category_id"] = parent_id
+
+        return self._post("/categories", **kwargs)
 
     def categories(self, **kwargs):
         """
@@ -722,9 +890,13 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/categories.json', **kwargs)['category_list']['categories']
+        return self._get("/categories.json", **kwargs)["category_list"]["categories"]
 
-    def category(self, category_id, **kwargs):
+    # Depecreated
+    # Returns a 302 on recent Discourse version
+    # Use category_topics instead
+    # See https://github.com/discourse/discourse_api/pull/94
+    def category(self, name, parent=None, **kwargs):
         """
 
         Args:
@@ -735,31 +907,14 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/c/{}/show'.format(category_id), **kwargs)['category']
+        if parent:
+            name = u"{0}/{1}".format(parent, name)
 
-    def update_category(self, category_id, name, color, text_color,
-                        permissions=None, **kwargs):
-        """
-
-        Args:
-            category_id:
-            name:
-            color:
-            text_color:
-            permissions:
-            **kwargs:
-
-        Returns:
-
-        """
-        kwargs['name'] = name
-        kwargs['color'] = color
-        kwargs['text_color'] = text_color
-        kwargs['permissions'] = permissions
-        return self._put("/categories/{}".format(category_id), json=True, **kwargs)
+        return self._get(u"/category/{0}.json".format(name), **kwargs)
 
     def delete_category(self, category_id, **kwargs):
         """
+        Remove category
 
         Args:
             category_id:
@@ -768,24 +923,41 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._delete(u'/categories/{0}'.format(category_id), **kwargs)
+        return self._delete(u"/categories/{0}".format(category_id), **kwargs)
 
-    def site_settings(self, settings, **kwargs):
+    def get_site_settings(self):
         """
+        Get site settings
+        """
+        return self._get('/admin/site_settings.json')
+
+    def category_latest_topics(self, name, parent=None, **kwargs):
+        """
+        Get latest topics from a category
+        """
+        if parent:
+            name = u'{0}/{1}'.format(parent, name)
+        return self._get(u'/c/{0}/l/latest.json'.format(name), **kwargs)
+
+    def site_settings(self, **kwargs):
+        """
+        Update site settings
 
         Args:
-            settings:
-            **kwargs:
+            **kwargs: key-value of properties to update
 
         Returns:
 
         """
-        for setting, value in settings.items():
-            setting = setting.replace(' ', '_')
-            self._request(PUT, '/admin/site_settings/{0}'.format(setting), {setting: value})
+        for setting, value in kwargs.items():
+            setting = setting.replace(" ", "_")
+            self._request(
+                PUT, "/admin/site_settings/{0}".format(setting), {setting: value}
+            )
 
     def customize_site_texts(self, site_texts, **kwargs):
         """
+        Set Text Content for site
 
         Args:
             site_texts:
@@ -795,8 +967,10 @@ class DiscourseClient(object):
 
         """
         for site_text, value in site_texts.items():
-            kwargs = {'site_text': {'value': value}}
-            self._put('/admin/customize/site_texts/{0}'.format(site_text), json=True, **kwargs)
+            kwargs = {"site_text": {"value": value}}
+            self._put(
+                "/admin/customize/site_texts/{0}".format(site_text), json=True, **kwargs
+            )
 
     def groups(self, **kwargs):
         """
@@ -843,15 +1017,30 @@ class DiscourseClient(object):
                 ]
 
         """
-        return self._get("/admin/groups.json", **kwargs)
+        return self._get("/groups/search.json", **kwargs)
 
     def group(self, group_name):
         """
         Get all infos of a group by group name
         """
-        return self._get("/groups/{0}/members.json".format(group_name))
+        return self._get("/groups/{0}.json".format(group_name))
 
-    def create_group(self, name, title="", visible=True, alias_level=0, automatic_membership_retroactive=False, primary_group=False, automatic=False, automatic_membership_email_domains="", grant_trust_level=1, flair_url=None, flair_bg_color=None, flair_color=None, **kwargs):
+    def create_group(
+        self,
+        name,
+        title="",
+        visible=True,
+        alias_level=0,
+        automatic_membership_retroactive=False,
+        primary_group=False,
+        automatic=False,
+        automatic_membership_email_domains="",
+        grant_trust_level=1,
+        flair_url=None,
+        flair_bg_color=None,
+        flair_color=None,
+        **kwargs
+    ):
         """
         Args:
 
@@ -869,20 +1058,22 @@ class DiscourseClient(object):
             flair_color: Avatar Flair Color
 
         """
-        kwargs['name'] = name
-        kwargs['title'] = title
-        kwargs['visible'] = visible
-        kwargs['alias_level'] = alias_level
-        kwargs['automatic_membership_retroactive'] = automatic_membership_retroactive
-        kwargs['primary_group'] = primary_group
-        kwargs['automatic'] = automatic
-        kwargs['automatic_membership_email_domains'] = automatic_membership_email_domains
-        kwargs['grant_trust_level'] = grant_trust_level
-        kwargs['flair_url'] = flair_url
-        kwargs['flair_bg_color'] = flair_bg_color
-        kwargs['flair_color'] = flair_color
+        kwargs["name"] = name
+        kwargs["title"] = title
+        kwargs["visible"] = visible
+        kwargs["alias_level"] = alias_level
+        kwargs["automatic_membership_retroactive"] = automatic_membership_retroactive
+        kwargs["primary_group"] = primary_group
+        kwargs["automatic"] = automatic
+        kwargs[
+            "automatic_membership_email_domains"
+        ] = automatic_membership_email_domains
+        kwargs["grant_trust_level"] = grant_trust_level
+        kwargs["flair_url"] = flair_url
+        kwargs["flair_bg_color"] = flair_bg_color
+        kwargs["flair_color"] = flair_color
         # Discourse v.1.7.0
-        kwargs = {'group': kwargs}
+        kwargs = {"group": kwargs}
 
         return self._post("/admin/groups", json=True, **kwargs)
 
@@ -899,14 +1090,6 @@ class DiscourseClient(object):
         """
         return self._delete("/admin/groups/{0}.json".format(groupid))
 
-    def update_group(self, group_id, **kwargs):
-        """
-        Update group
-
-        """
-        kwargs = {'group': kwargs}
-        return self._put("/admin/groups/{}".format(group_id), json=True, **kwargs)
-
     def add_group_owner(self, groupid, username):
         """
         Add an owner to a group by username
@@ -919,7 +1102,9 @@ class DiscourseClient(object):
             JSON API response
 
         """
-        return self._put("/admin/groups/{0}/owners.json".format(groupid), usernames=username)
+        return self._put(
+            "/admin/groups/{0}/owners.json".format(groupid), usernames=username
+        )
 
     def delete_group_owner(self, groupid, userid):
         """
@@ -935,22 +1120,24 @@ class DiscourseClient(object):
             JSON API response
 
         """
-        return self._delete("/admin/groups/{0}/owners.json".format(groupid), user_id=userid)
+        return self._delete(
+            "/admin/groups/{0}/owners.json".format(groupid), user_id=userid
+        )
 
     def group_owners(self, group_name):
         """
         Get all owners of a group by group name
         """
         group = self._get("/groups/{0}/members.json".format(group_name))
-        return group['owners']
+        return group["owners"]
 
     def group_members(self, group_name, offset=0, **kwargs):
         """
         Get all members of a group by group name
         """
-        kwargs['offset'] = offset
+        kwargs["offset"] = offset
         group = self._get("/groups/{0}/members.json".format(group_name), **kwargs)
-        return group['members']
+        return group["members"]
 
     def add_group_member(self, groupid, username):
         """
@@ -967,7 +1154,9 @@ class DiscourseClient(object):
             DiscourseError if user is already member of group
 
         """
-        return self._put("/admin/groups/{0}/members.json".format(groupid), usernames=username)
+        return self._put(
+            "/admin/groups/{0}/members.json".format(groupid), usernames=username
+        )
 
     def add_group_members(self, groupid, usernames):
         """
@@ -984,8 +1173,10 @@ class DiscourseClient(object):
             DiscourseError if any of the users is already member of group
 
         """
-        usernames = ','.join(usernames)
-        return self._put("/admin/groups/{0}/members.json".format(groupid), usernames=usernames)
+        usernames = ",".join(usernames)
+        return self._put(
+            "/admin/groups/{0}/members.json".format(groupid), usernames=usernames
+        )
 
     def add_user_to_group(self, groupid, userid):
         """
@@ -1018,10 +1209,13 @@ class DiscourseClient(object):
             JSON API response
 
         """
-        return self._delete("/admin/groups/{0}/members.json".format(groupid), user_id=userid)
+        return self._delete(
+            "/admin/groups/{0}/members.json".format(groupid), user_id=userid
+        )
 
     def color_schemes(self, **kwargs):
         """
+        List color schemes in site
 
         Args:
             **kwargs:
@@ -1029,53 +1223,57 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._get('/admin/color_schemes.json', **kwargs)
+        return self._get("/admin/color_schemes.json", **kwargs)
 
-    def create_color_scheme(self, name, base_schema_id, colors, **kwargs):
+    def create_color_scheme(self, name, enabled, colors, **kwargs):
         """
+        Create new color scheme
 
         Args:
             name:
-            base_schema_id:
+            enabled:
             colors:
             **kwargs:
 
         Returns:
 
         """
-        kwargs['name'] = name
-        kwargs['base_schema_id'] = base_schema_id
-        kwargs['colors'] = [{'name': name, 'hex': color}
-                            for name, color in colors.items()]
-        kwargs = {'color_scheme': kwargs}
+        kwargs["name"] = name
+        if bool(enabled):
+            kwargs["enabled"] = "true"
+        else:
+            kwargs["enabled"] = "false"
+        kwargs["colors"] = [
+            {"name": name, "hex": color} for name, color in colors.items()
+        ]
+        kwargs = {"color_scheme": kwargs}
         return self._post("/admin/color_schemes.json", json=True, **kwargs)
 
-    def create_theme(self, name, default, color_scheme_id, theme_fields, **kwargs):
+    def create_site_customization(self, name, enabled, stylesheet, **kwargs):
         """
+        Add a new Theme
 
         Args:
             name:
-            default:
-            color_scheme_id:
-            theme_fields:
+            enabled:
+            stylesheet:
             **kwargs:
 
         Returns:
 
         """
-
-        kwargs['name'] = name
-        if bool(default):
-            kwargs['default'] = 'true'
+        kwargs["name"] = name
+        if bool(enabled):
+            kwargs["enabled"] = "true"
         else:
-            kwargs['default'] = 'false'
-        kwargs['color_scheme_id'] = color_scheme_id
-        kwargs['theme_fields'] = theme_fields
-        kwargs = {'theme': kwargs}
-        return self._post("/admin/themes", json=True, **kwargs)['theme']
+            kwargs["enabled"] = "false"
+        kwargs["stylesheet"] = stylesheet
+        kwargs = {"site_customization": kwargs}
+        return self._post("/admin/site_customizations", json=True, **kwargs)
 
     def trust_level_lock(self, user_id, locked, **kwargs):
         """
+        Lock user to current trust level
 
         Args:
             user_id:
@@ -1086,13 +1284,15 @@ class DiscourseClient(object):
 
         """
         if bool(locked):
-            kwargs['locked'] = 'true'
+            kwargs["locked"] = "true"
         else:
-            kwargs['locked'] = 'false'
-        return self._put('/admin/users/{}/trust_level_lock'.format(user_id), **kwargs)
+            kwargs["locked"] = "false"
+        return self._put("/admin/users/{}/trust_level_lock".format(user_id), **kwargs)
 
     def block(self, user_id, **kwargs):
         """
+        Prevent user from creating topics or replying to posts.
+        To prevent users logging in use suspend()
 
         Args:
             userid:
@@ -1100,10 +1300,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._put('/admin/users/{}/block'.format(user_id), **kwargs)
+        return self._put("/admin/users/{}/block".format(user_id), **kwargs)
 
     def upload_image(self, image, type, synchronous, **kwargs):
         """
+        Upload image or avatar
 
         Args:
             name:
@@ -1115,16 +1316,17 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['type'] = type
+        kwargs["type"] = type
         if bool(synchronous):
-            kwargs['synchronous'] = 'true'
+            kwargs["synchronous"] = "true"
         else:
-            kwargs['synchronous'] = 'false'
-        files = {'file': open(image, 'rb')}
-        return self._post('/uploads.json', files=files, **kwargs)
+            kwargs["synchronous"] = "false"
+        files = {"file": open(image, "rb")}
+        return self._post("/uploads.json", files=files, **kwargs)
 
     def user_actions(self, username, filter, offset=0, **kwargs):
         """
+        List all possible user actions
 
         Args:
             username:
@@ -1134,13 +1336,14 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['username'] = username
-        kwargs['filter'] = filter
-        kwargs['offset'] = offset
-        return self._get('/user_actions.json', **kwargs)['user_actions']
+        kwargs["username"] = username
+        kwargs["filter"] = filter
+        kwargs["offset"] = offset
+        return self._get("/user_actions.json", **kwargs)["user_actions"]
 
     def tag_group(self, name, tag_names, parent_tag_name=None, **kwargs):
         """
+        Create a new tag group
 
         Args:
             name:
@@ -1151,12 +1354,32 @@ class DiscourseClient(object):
         Returns:
 
         """
-        kwargs['name'] = name
-        kwargs['tag_names'] = tag_names
-        kwargs['parent_tag_name'] = parent_tag_name
-        return self._post('/tag_groups', json=True, **kwargs)['tag_group']
+        kwargs["name"] = name
+        kwargs["tag_names"] = tag_names
+        kwargs["parent_tag_name"] = parent_tag_name
+        return self._post("/tag_groups", json=True, **kwargs)["tag_group"]
 
-    def _get(self, path, **kwargs):
+    def data_explorer_query(self, query_id, **kwargs):
+        """
+        Run a query with database explorer plugin.
+        Requires discourse-data-explorer installed
+        https://github.com/discourse/discourse-data-explorer
+        """
+        return self._post('/admin/plugins/explorer/queries/{}/run'.format(query_id), **kwargs)
+
+    def notifications(self, category_id, **kwargs):
+        """
+        Get notifications
+
+        Args:
+            category_id
+            **kwargs:
+                notification_level=(int)
+
+        """
+        return self._post('/category/{}/notifications'.format(category_id), **kwargs)
+
+    def _get(self, path, override_request_kwargs=None, **kwargs):
         """
 
         Args:
@@ -1166,9 +1389,9 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._request(GET, path, params=kwargs)
+        return self._request(GET, path, params=kwargs, override_request_kwargs=override_request_kwargs)
 
-    def _put(self, path, json=False, **kwargs):
+    def _put(self, path, json=False, override_request_kwargs=None, **kwargs):
         """
 
         Args:
@@ -1179,11 +1402,12 @@ class DiscourseClient(object):
 
         """
         if not json:
-            return self._request(PUT, path, data=kwargs)
-        else:
-            return self._request(PUT, path, json=kwargs)
+            return self._request(PUT, path, data=kwargs, override_request_kwargs=override_request_kwargs)
 
-    def _post(self, path, files={}, json=False, **kwargs):
+        else:
+            return self._request(PUT, path, json=kwargs, override_request_kwargs=override_request_kwargs)
+
+    def _post(self, path, files=None, json=False, override_request_kwargs=None, **kwargs):
         """
 
         Args:
@@ -1194,11 +1418,12 @@ class DiscourseClient(object):
 
         """
         if not json:
-            return self._request(POST, path, files=files, data=kwargs)
-        else:
-            return self._request(POST, path, files=files, json=kwargs)
+            return self._request(POST, path, files=files, data=kwargs, override_request_kwargs=override_request_kwargs)
 
-    def _delete(self, path, **kwargs):
+        else:
+            return self._request(POST, path, files=files, json=kwargs, override_request_kwargs=override_request_kwargs)
+
+    def _delete(self, path, override_request_kwargs=None, **kwargs):
         """
 
         Args:
@@ -1208,9 +1433,11 @@ class DiscourseClient(object):
         Returns:
 
         """
-        return self._request(DELETE, path, params=kwargs)
+        return self._request(DELETE, path, params=kwargs, override_request_kwargs=override_request_kwargs)
 
-    def _request(self, verb, path, params={}, files={}, data={}, json={}):
+    def _request(
+        self, verb, path, params=None, files=None, data=None, json=None, override_request_kwargs=None
+    ):
         """
         Executes HTTP request to API and handles response
 
@@ -1218,58 +1445,115 @@ class DiscourseClient(object):
             verb: HTTP verb as string: GET, DELETE, PUT, POST
             path: the path on the Discourse API
             params: dictionary of parameters to include to the API
+            override_request_kwargs: dictionary of requests.request keyword arguments to override defaults
 
         Returns:
+            dictionary of response body data or None
 
         """
-        params['api_key'] = self.api_key
-        if 'api_username' not in params:
-            params['api_username'] = self.api_username
+        override_request_kwargs = override_request_kwargs or {}
+
         url = self.host + path
 
-        headers = {'Accept': 'application/json; charset=utf-8'}
-        response = requests.request(
-            verb, url, allow_redirects=False, params=params, files=files, data=data, json=json, headers=headers,
-            timeout=self.timeout)
+        headers = {
+            "Accept": "application/json; charset=utf-8",
+            "Api-Key": self.api_key,
+            "Api-Username": self.api_username,
+        }
 
-        log.debug('response %s: %s', response.status_code, repr(response.text))
-        if not response.ok:
-            try:
-                msg = u','.join(response.json()['errors'])
-            except (ValueError, TypeError, KeyError):
-                if response.reason:
-                    msg = response.reason
-                else:
-                    msg = u'{0}: {1}'.format(response.status_code, response.text)
+        # How many times should we retry if rate limited
+        retry_count = 4
+        # Extra time (on top of that required by API) to wait on a retry.
+        retry_backoff = 1
 
-            if 400 <= response.status_code < 500:
-                raise DiscourseClientError(msg, response=response)
+        while retry_count > 0:
+            request_kwargs = dict(
+                allow_redirects=False,
+                params=params,
+                files=files,
+                data=data,
+                json=json,
+                headers=headers,
+                timeout=self.timeout,
+            )
 
-            raise DiscourseServerError(msg, response=response)
+            request_kwargs.update(override_request_kwargs)
+
+            response = requests.request(verb, url, **request_kwargs)
+
+            log.debug("response %s: %s", response.status_code, repr(response.text))
+            if response.ok:
+                break
+            if not response.ok:
+                try:
+                    msg = u",".join(response.json()["errors"])
+                except (ValueError, TypeError, KeyError):
+                    if response.reason:
+                        msg = response.reason
+                    else:
+                        msg = u"{0}: {1}".format(response.status_code, response.text)
+
+                if 400 <= response.status_code < 500:
+                    if 429 == response.status_code:
+                        # This codepath relies on wait_seconds from Discourse v2.0.0.beta3 / v1.9.3 or higher.
+                        rj = response.json()
+                        wait_delay = (
+                            retry_backoff + rj["extras"]["wait_seconds"]
+                        )  # how long to back off for.
+
+                        if retry_count > 1:
+                            time.sleep(wait_delay)
+                        retry_count -= 1
+                        log.info(
+                            "We have been rate limited and waited {0} seconds ({1} retries left)".format(
+                                wait_delay, retry_count
+                            )
+                        )
+                        log.debug("API returned {0}".format(rj))
+                        continue
+                    else:
+                        raise DiscourseClientError(msg, response=response)
+
+                # Any other response.ok resulting in False
+                raise DiscourseServerError(msg, response=response)
+
+        if retry_count == 0:
+            raise DiscourseRateLimitedError(
+                "Number of rate limit retries exceeded. Increase retry_backoff or retry_count",
+                response=response,
+            )
 
         if response.status_code == 302:
             raise DiscourseError(
-                'Unexpected Redirect, invalid api key or host?', response=response)
+                "Unexpected Redirect, invalid api key or host?", response=response
+            )
 
-        json_content = 'application/json; charset=utf-8'
-        content_type = response.headers['content-type']
-        if content_type not in json_content:
+        json_content = "application/json; charset=utf-8"
+        content_type = response.headers["content-type"]
+        if content_type != json_content:
             # some calls return empty html documents
             if not response.content.strip():
                 return None
 
-            raise DiscourseError('Invalid Response, expecting "{0}" got "{1}"'.format(
-                                 json_content, content_type), response=response)
+            raise DiscourseError(
+                'Invalid Response, expecting "{0}" got "{1}"'.format(
+                    json_content, content_type
+                ),
+                response=response,
+            )
 
         try:
             decoded = response.json()
         except ValueError:
-            raise DiscourseError('failed to decode response', response=response)
+            raise DiscourseError("failed to decode response", response=response)
 
-        if 'errors' in decoded:
-            message = decoded.get('message')
+        # Checking "errors" length because
+        # data-explorer (e.g. POST /admin/plugins/explorer/queries/{}/run)
+        # sends an empty errors array
+        if "errors" in decoded and len(decoded["errors"]) > 0:
+            message = decoded.get("message")
             if not message:
-                message = u','.join(decoded['errors'])
+                message = u",".join(decoded["errors"])
             raise DiscourseError(message, response=response)
 
         return decoded
