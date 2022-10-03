@@ -1,9 +1,8 @@
 sudo: false
 language: python
 python:
-    - "3.4"
-    - "3.5"
-    - "pypy"
+    - "3.6"
+    - "3.7"
     - "pypy3"
 
 script: python setup.py test
