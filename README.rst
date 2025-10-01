@@ -2,14 +2,24 @@
 pydiscourse
 ===========
 
-.. image:: https://secure.travis-ci.org/bennylope/pydiscourse.svg?branch=master
-    :alt: Build Status
-    :target: http://travis-ci.org/bennylope/pydiscourse
+.. image:: https://img.shields.io/pypi/v/pydiscourse?color=blue
+   :alt: PyPI
+   :target: https://pypi.org/project/pydiscourse/
 
-A Python library for working with Discourse.
+.. image:: https://github.com/pydiscourse/pydiscourse/actions/workflows/ci.yml/badge.svg
+    :alt: CI
+    :target: https://github.com/pydiscourse/pydiscourse/actions
 
-This is a fork of the original Tindie version. It was forked to include fixes,
-additional functionality, and to distribute a package on PyPI.
+.. image:: https://img.shields.io/badge/Check%20out%20the-Docs-blue.svg
+    :alt: Check out the Docs
+    :target: https://discourse.readthedocs.io/en/latest/
+
+
+A Python client for the Discourse API.
+
+This project started as a fork of the original Tindie version to add fixes and
+new functionality. It provides a thin, well-documented wrapper around the
+official Discourse HTTP API.
 
 Goals
 =====
@@ -25,49 +35,84 @@ the level of documentation in the Python client is critical.
 Installation
 ============
 
+Install from PyPI:
+
 ::
 
     pip install pydiscourse
 
-Examples
-========
+Quickstart
+==========
 
-Create a client connection to a Discourse server::
+Create a client connection to a Discourse server:
 
-    from pydiscourse import DiscourseClient
-    client = DiscourseClient(
-            'http://example.com',
-            api_username='username',
-            api_key='areallylongstringfromdiscourse')
+.. code:: python
 
-Get info about a user::
+  from pydiscourse import DiscourseClient
 
-    user = client.user('eviltrout')
-    print user
+  client = DiscourseClient(
+      'http://example.com',
+      api_username='username',
+      api_key='areallylongstringfromdiscourse',
+  )
 
-    user_topics = client.topics_by('johnsmith')
-    print user_topics
+Get info about a user:
 
-Create a new user::
+.. code:: python
 
-    user = client.create_user('The Black Knight', 'blacknight', 'knight@python.org', 'justafleshwound')
+  user = client.user('eviltrout')
+  print(user)
 
-Implement SSO for Discourse with your Python server::
+  user_topics = client.topics_by('johnsmith')
+  print(user_topics)
 
-    @login_required
-    def discourse_sso_view(request):
-        payload = request.GET.get('sso')
-        signature = request.GET.get('sig')
-        nonce = sso_validate(payload, signature, SECRET)
-        url = sso_redirect_url(nonce, SECRET, request.user.email, request.user.id, request.user.username)
-        return redirect('http://discuss.example.com' + url)
+Create a new user:
+
+.. code:: python
+
+  user = client.create_user(
+      'The Black Knight',
+      'blacknight',
+      'knight@python.org',
+      'justafleshwound',
+  )
+
+Implement SSO for Discourse with your Python server:
+
+.. code:: python
+
+  @login_required
+  def discourse_sso_view(request):
+      payload = request.GET.get('sso')
+      signature = request.GET.get('sig')
+      nonce = sso_validate(payload, signature, SECRET)
+      url = sso_redirect_url(
+          nonce,
+          SECRET,
+          request.user.email,
+          request.user.id,
+          request.user.username,
+      )
+      return redirect('http://discuss.example.com' + url)
 
 Command line
 ============
 
-To help experiment with the Discourse API, pydiscourse provides a simple command line client::
+To help experiment with the Discourse API, pydiscourse provides a simple
+command-line client. It reads the API key from the `DISCOURSE_API_KEY`
+environment variable.
 
-    export DISCOURSE_API_KEY=your_master_key
-    pydiscoursecli --host-http://yourhost --api-user-system latest_topics
-    pydiscoursecli --host-http://yourhost --api-user-system topics_by johnsmith
-    pydiscoursecli --host-http://yourhost --api-user-system user eviltrout
+.. code:: bash
+
+  export DISCOURSE_API_KEY=your_master_key
+  pydiscoursecli --host http://yourhost --api-user system latest_topics
+  pydiscoursecli --host http://yourhost --api-user system topics_by johnsmith
+  pydiscoursecli --host http://yourhost --api-user system user eviltrout
+
+Run `pydiscoursecli` without arguments to enter an interactive prompt.
+
+Compatibility
+=============
+
+This library targets modern Python versions and is continuously tested on a
+selection of versions (see the CI badge for details).
